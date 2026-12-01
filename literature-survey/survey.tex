@@ -73,6 +73,16 @@ The common thread is that the intended behaviour of the code was never written d
 %   lightweight end of Lahiri's tradeoff spectrum. Cost of writing contracts
 %   is a real limitation, so carry it into the threats to validity.
 
+If intent could be written down completely, an LLM would hardly be needed. In practice, stating what a function must achieve is usually far shorter than writing how it achieves it, and checking a result is easier than producing one. A specification can also be partial, constraining only the properties that matter most. It then sits at the lightweight end of what \citet{lahiri2026intent} describes as a spectrum running from tests that rule out likely misreadings to full functional specifications for formal verification.
+
+The idea of stating intent alongside code goes back to \citet{hoare1969axiomatic}, whose triples relate a precondition, a program and a postcondition. \citet{meyer1992dbc} turned this into design by contract, in which each routine carries a contract that, like a business contract, gives each party obligations and benefits. The caller must establish the precondition and the routine must then establish the postcondition, so a violated precondition indicates a bug in the caller and a violated postcondition a bug in the routine. Eiffel built contracts into the language and could monitor them at runtime, and the idea has since been carried into C\# through Code Contracts and into Java through JML \citep{estler2014contracts}.
+
+Empirical studies of real contracts paint a consistent picture of how this is used. Across 21 projects in Eiffel, C\# and Java, \citet{estler2014contracts} found that the overwhelming majority of contracts were null checks, that quantifiers were practically absent from pre- and postconditions, and that references to old values were rare outside Eiffel. In 90 C\# projects, \citet{schiller2014contracts} found that 73\% of contracts simply checked for the presence of data and 68\% were preconditions, while 18\% of postconditions merely repeated assignments or return expressions from the code. Contracts are also used less than their tooling would suggest. \citet{dietrich2017contracts} catalogued 25 techniques for contract checking in Java yet found contracts used less than expected, overwhelmingly as preconditions, with class invariants rare. These samples are not neutral, since Estler et al.\ selected projects for substantial contract use and Schiller et al.\ studied only projects already using Code Contracts, yet even among such users contracts are short, simple and often weak.
+
+Strong contracts clearly help to \emph{detect} faults. Automated testing against strong contracts found twice as many real faults as testing against standard ones, although the specifications more than doubled in size and the study covered only data-structure libraries specified by the authors themselves \citep{polikarpova2013strong}. Evidence that contracts \emph{reduce} defects is weaker. \citet{casalnuovo2015assert} found that functions containing assertions had significantly fewer defects, but the effect was small, observational, and reversed in the authors' own replication \citep{casalnuovoreplication}. Detection becomes reduction only if the fault is then fixed correctly, and with an LLM doing the fixing, that is the step this project tests.
+
+Two consequences follow for this project. First, real contracts are mostly simple pre- and postconditions on individual functions, so a small, function-level contract language covers most of how they are used. Quantifiers and references to old values can be secondary. It also suggests that missing-value checks, which dominate in practice, deserve a counterpart in a JavaScript subset, where undefined values and empty arrays play the role of null. Second, it leaves open the question that matters most for static checking. None of these studies reports how often numeric contracts relate two variables, which largely determines how much a simple analysis can decide (Section~\ref{sec:static}). This project therefore measures it rather than assuming it.
+
 \section{Checking Contracts at Runtime}
 \label{sec:runtime}
 % Q: How are contracts enforced at runtime, and at what cost?
@@ -142,6 +152,15 @@ The common thread is that the intended behaviour of the code was never written d
 % Parser (own recursive descent vs generator vs Acorn/Babel),
 % transpile vs interpret, instrumentation (wrappers/proxies vs rewriting).
 % Target: ~250 words.
+% TYPES (agreed 1 Dec). Why the language has no separate type system.
+%   Contracts subsume basic types, since hybrid type checking treats types as
+%   predicates checked statically where possible and at runtime otherwise
+%   (Flanagan 2006, see Section 5, verify when carding). Static types catch
+%   about 15% of public JavaScript bugs (Gao, Bird and Barr, ICSE 2017) but
+%   cannot express specification errors ("SpecError"). Types are a separate,
+%   well-studied axis, and adding them would be a second variable in the
+%   experiment. Do NOT argue from the benchmark (small functions), which
+%   would be retrofitting. Typed baseline is a question for Jim.
 
 \section{Research Gap, Questions and Contributions}
 \label{sec:gap}
