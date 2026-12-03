@@ -59,7 +59,7 @@ Testing, the usual safeguard, is poorly placed to catch such errors. \citet{liu2
 
 Human review does not reliably close the gap either. In a controlled user study, \citet{perry2023insecure} found that participants with access to an AI assistant wrote significantly less secure code than those without, yet were more likely to believe their code was secure. The assistant they studied is several generations old, but the overconfidence it reveals concerns the developer rather than the model, and so is less likely to date.
 
-The common thread is that the intended behaviour of the code was never written down in a checkable form, which \citet{lahiri2026intent} calls the \emph{intent gap} in a recent position paper. Making intent explicit does help. ClarifyGPT, which detects ambiguous requirements and asks clarifying questions before generating code, significantly improved results on two MBPP-based benchmarks \citep{mu2024clarifygpt}. What remains open is why it helps. A clarified requirement may simply give the model more information, or the benefit may depend on the requirement being checked. Separating these two effects is the question at the centre of this project, and it begins with how intent can be stated precisely.
+The common thread is that the intended behaviour of the code was never written down in a checkable form, which \citet{lahiri2026intent} calls the \emph{intent gap} in a recent position paper. Stating intent explicitly can help. ClarifyGPT, which detects ambiguous requirements and asks clarifying questions before generating code, significantly improved results on two MBPP-based benchmarks \citep{mu2024clarifygpt}. Its clarified requirements are only text, however, which a model can read but nothing can check. Whether intent that is also checked helps more than intent that is only stated is the question at the centre of this project.
 
 \section{Specifying Intent with Contracts}
 \label{sec:intent}
@@ -73,15 +73,15 @@ The common thread is that the intended behaviour of the code was never written d
 %   lightweight end of Lahiri's tradeoff spectrum. Cost of writing contracts
 %   is a real limitation, so carry it into the threats to validity.
 
-If intent could be written down completely, an LLM would hardly be needed. In practice, stating what a function must achieve is usually far shorter than writing how it achieves it, and checking a result is easier than producing one. A specification can also be partial, constraining only the properties that matter most. It then sits at the lightweight end of what \citet{lahiri2026intent} describes as a spectrum running from tests that rule out likely misreadings to full functional specifications for formal verification.
+Contracts are the established way of stating intent in a form that a machine can check. The idea goes back to \citet{hoare1969axiomatic}, whose triples relate a precondition, a program and a postcondition. \citet{meyer1992dbc} turned this into design by contract, in which each routine carries a contract that, like a business contract, gives each party obligations and benefits. The caller must establish the precondition and the routine must then establish the postcondition, so a violated precondition indicates a bug in the caller and a violated postcondition a bug in the routine. Eiffel built contracts into the language and could monitor them at runtime, and the idea has since been carried into C\# through Code Contracts and into Java through JML \citep{estler2014contracts}.
 
-The idea of stating intent alongside code goes back to \citet{hoare1969axiomatic}, whose triples relate a precondition, a program and a postcondition. \citet{meyer1992dbc} turned this into design by contract, in which each routine carries a contract that, like a business contract, gives each party obligations and benefits. The caller must establish the precondition and the routine must then establish the postcondition, so a violated precondition indicates a bug in the caller and a violated postcondition a bug in the routine. Eiffel built contracts into the language and could monitor them at runtime, and the idea has since been carried into C\# through Code Contracts and into Java through JML \citep{estler2014contracts}.
+Studies of real code show how contracts are actually written. Across 21 projects in Eiffel, C\# and Java, \citet{estler2014contracts} found that the overwhelming majority of contracts were null checks, that quantifiers were practically absent from pre- and postconditions, and that references to old values were rare outside Eiffel. In 90 C\# projects, \citet{schiller2014contracts} found that 73\% of contracts simply checked for the presence of data and 68\% were preconditions, while 18\% of postconditions merely repeated assignments or return expressions from the code. Contracts are also used less than their tooling would suggest. \citet{dietrich2017contracts} catalogued 25 techniques for contract checking in Java yet found contracts used less than expected, overwhelmingly as preconditions, with class invariants rare. These samples are not neutral, since Estler et al.\ selected projects for substantial contract use and Schiller et al.\ studied only projects already using Code Contracts, yet even among such users contracts are short, simple and often weak, in that they constrain little of what a function should do.
 
-Empirical studies of real contracts paint a consistent picture of how this is used. Across 21 projects in Eiffel, C\# and Java, \citet{estler2014contracts} found that the overwhelming majority of contracts were null checks, that quantifiers were practically absent from pre- and postconditions, and that references to old values were rare outside Eiffel. In 90 C\# projects, \citet{schiller2014contracts} found that 73\% of contracts simply checked for the presence of data and 68\% were preconditions, while 18\% of postconditions merely repeated assignments or return expressions from the code. Contracts are also used less than their tooling would suggest. \citet{dietrich2017contracts} catalogued 25 techniques for contract checking in Java yet found contracts used less than expected, overwhelmingly as preconditions, with class invariants rare. These samples are not neutral, since Estler et al.\ selected projects for substantial contract use and Schiller et al.\ studied only projects already using Code Contracts, yet even among such users contracts are short, simple and often weak.
+A strong contract, by contrast, pins down most of a function's intended behaviour. For a sorting function, ``the output has the same length as the input'' is weak, whereas ``the output is sorted and is a rearrangement of the input'' is strong. Such contracts help to \emph{detect} faults. Automated testing against strong contracts found twice as many real faults as testing against standard ones, although the specifications more than doubled in size and the study covered only data-structure libraries specified by the authors themselves \citep{polikarpova2013strong}.
 
-Strong contracts clearly help to \emph{detect} faults. Automated testing against strong contracts found twice as many real faults as testing against standard ones, although the specifications more than doubled in size and the study covered only data-structure libraries specified by the authors themselves \citep{polikarpova2013strong}. Evidence that contracts \emph{reduce} defects is weaker. \citet{casalnuovo2015assert} found that functions containing assertions had significantly fewer defects, but the effect was small, observational, and reversed in the authors' own replication \citep{casalnuovoreplication}. Detection becomes reduction only if the fault is then fixed correctly, and with an LLM doing the fixing, that is the step this project tests.
+Detecting a fault is only useful if someone then fixes it correctly, so the stronger claim is that contracts \emph{reduce} defects. The evidence for this is weaker. \citet{casalnuovo2015assert} found that functions containing assertions had significantly fewer defects, but the effect was small, observational, and reversed in the authors' own replication \citep{casalnuovoreplication}. This project tests that step directly with LLMs. It measures whether an LLM writes more correct code when told that its code broke a contract than when it only reads the same contract as text, or has no contract at all.
 
-Two consequences follow for this project. First, real contracts are mostly simple pre- and postconditions on individual functions, so a small, function-level contract language covers most of how they are used. Quantifiers and references to old values can be secondary. It also suggests that missing-value checks, which dominate in practice, deserve a counterpart in a JavaScript subset, where undefined values and empty arrays play the role of null. Second, it leaves open the question that matters most for static checking. None of these studies reports how often numeric contracts relate two variables, which largely determines how much a simple analysis can decide (Section~\ref{sec:static}). This project therefore measures it rather than assuming it.
+For the language itself, the evidence points to a small, function-level contract language. Real contracts are mostly simple pre- and postconditions on individual functions, so quantifiers and references to old values can be secondary. Missing-value checks, which dominate in practice, deserve a counterpart in a JavaScript subset, where undefined values and empty arrays play the role of null. How such contracts are then checked, at runtime or before the program runs, is the subject of the next three sections.
 
 \section{Checking Contracts at Runtime}
 \label{sec:runtime}
@@ -102,6 +102,12 @@ Two consequences follow for this project. First, real contracts are mostly simpl
 %    trade away, and which fits an automatic, combined checker?
 %    Criteria first, then intervals vs octagons vs SMT (table).
 % Target: ~650 words.
+% OPEN WITH THE RELATIONAL GAP (moved from Section 2, 2 Dec). The contract
+%   studies in Section 2 do not report how often contracts are relational
+%   (relate two or more variables), yet this decides how much a cheap,
+%   non-relational analysis like intervals can prove. Say "relational", not
+%   "two variables". Ladder is intervals, octagons (Mine), polyhedra
+%   (Cousot and Halbwachs 1978, verify), SMT.
 % HOW IT WORKS (agreed 1 Dec). Explain the mechanisms before comparing them,
 %   about 150 to 200 words. Abstract interpretation (Cousot and Cousot 1977,
 %   via Moller and Schwartzbach) runs the program on ranges instead of values,
@@ -186,6 +192,25 @@ Two consequences follow for this project. First, real contracts are mostly simpl
 %   comparison dropped (would need an extra condition).
 % Gap (provisional until Sections 5-6 read): no study separates the effect of
 %   enforcing a specification from stating it, for LLM-generated code.
+%
+% NOVELTY LEDGER (started 2 Dec). For each related system, what it already
+%   does and what it does not. Build the final framing from this, not spin.
+% - Stulova, Morales and Hermenegildo (PPDP 2016), Ciao. Abstract
+%   interpretation simplifies assertions to true or false and cuts runtime
+%   check overhead. Gains depend on analysis quality. No LLM, logic language.
+% - Moy et al. "Corpse Reviver" (POPL 2021). Statically verifies Typed Racket's
+%   generated contracts, removing most overhead (1.5x worst case). Type
+%   contracts not intent contracts, Racket, no LLM.
+% - ClarifyGPT (FSE 2024). Clarified intent improves LLM code. Information
+%   only, never enforced or checked.
+% - Section 2 studies. All measure CHECKED contracts. None compares a contract
+%   given as a comment with the same contract enforced.
+% PROVISIONAL CONTRIBUTION ORDER. (1) Controlled experiment separating
+%   information from enforcement for LLM code, the main novelty. (2) RQ2
+%   measurement of how much a simple analysis decides on realistic contracts.
+%   (3) Mechanism applies established ideas to JavaScript intent contracts,
+%   a means not the contribution. Do NOT claim static removal of runtime
+%   checks as new.
 
 \vfill
 Number of words in this chapter: XXX.
