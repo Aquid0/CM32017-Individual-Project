@@ -9,6 +9,18 @@
 % Word count (TeXcount / LaTeX Workshop / Overleaf): include table text
 %TC:group table 0 1
 %TC:group tabular 1 1
+%TC:envir lstlisting [] ignore
+
+\usepackage{xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{booktabs}
+\usepackage{tikz}
+\lstdefinelanguage{Contracts}{
+  morekeywords={function,return,requires,ensures,result,if,else,let,const,while,for},
+  sensitive=true,
+  morecomment=[l]{//},
+}
+\lstset{captionpos=b,abovecaptionskip=6pt,keywordstyle=\bfseries,commentstyle=\itshape\color{gray},columns=fullflexible,keepspaces=true}
 
 \title{\bf Gradual Contract Checking for LLM-Generated Code in a JavaScript Subset \\[1em] \large Literature, Technology and Data Survey}
 \author{Matthew La}
@@ -73,7 +85,7 @@ The common thread is that the intended behaviour of the code was never written d
 %   lightweight end of Lahiri's tradeoff spectrum. Cost of writing contracts
 %   is a real limitation, so carry it into the threats to validity.
 
-Contracts are the established way of stating intent in a form that a machine can check. The idea goes back to \citet{hoare1969axiomatic}, whose triples relate a precondition, a program and a postcondition. \citet{meyer1992dbc} turned this into design by contract, in which each routine carries a contract that, like a business contract, gives each party obligations and benefits. The caller must establish the precondition and the routine must then establish the postcondition, so a violated precondition indicates a bug in the caller and a violated postcondition a bug in the routine. Eiffel built contracts into the language and could monitor them at runtime, and the idea has since been carried into C\# through Code Contracts and into Java through JML \citep{estler2014contracts}.
+Contracts are the established way of stating intent in a form that a machine can check. The idea goes back to \citet{hoare1969axiomatic}, whose triples relate a precondition, a program and a postcondition. \citet{meyer1992dbc} turned this into design by contract, in which each routine carries a contract that, like a business contract, gives each party obligations and benefits. The caller must establish the precondition and the routine must then establish the postcondition, so a violated precondition indicates a bug in the caller and a violated postcondition a bug in the routine. Eiffel built contracts into the language, and the idea has since been carried into C\# through Code Contracts and into Java through JML \citep{estler2014contracts}.
 
 Studies of real code show how contracts are actually written. Across 21 projects in Eiffel, C\# and Java, \citet{estler2014contracts} found that the overwhelming majority of contracts were null checks, that quantifiers were practically absent from pre- and postconditions, and that references to old values were rare outside Eiffel. In 90 C\# projects, \citet{schiller2014contracts} found that 73\% of contracts simply checked for the presence of data and 68\% were preconditions, while 18\% of postconditions merely repeated assignments or return expressions from the code. Contracts are also used less than their tooling would suggest. \citet{dietrich2017contracts} catalogued 25 techniques for contract checking in Java yet found contracts used less than expected, overwhelmingly as preconditions, with class invariants rare. These samples are not neutral, since Estler et al.\ selected projects for substantial contract use and Schiller et al.\ studied only projects already using Code Contracts, yet even among such users contracts are short, simple and often weak, in that they constrain little of what a function should do.
 
@@ -96,33 +108,101 @@ For the language itself, the evidence points to a small, function-level contract
 %   tests (calls back to Section 1). Present generically ("a runtime contract
 %   check would"), not as this project's system.
 
+Hoare himself later observed that, in practice, assertions were used not to prove programs correct but ``to help detect and diagnose programming errors'' \citep{hoare2009retrospective}. Runtime checking does this systematically. The checker evaluates each precondition on entry to a routine and each postcondition on exit, and Eiffel lets developers choose how much of this monitoring to enable \citep{meyer1992dbc}. A failure names the violated clause and the party at fault. \citet{findler2002contracts} gave such monitoring and its blame a formal semantics, and TreatJS brings it to JavaScript by wrapping functions \citep{keil2015treatjs}.
+
+\begin{lstlisting}[language=Contracts,float=htb,caption={A discount function whose body misreads \texttt{percent} as a fraction. The syntax is illustrative.},label={lst:discount}]
+function applyDiscount(price, percent)
+  requires price >= 0
+  requires 0 <= percent && percent <= 100
+  ensures  0 <= result
+  ensures  result <= price
+{
+  return price * (1 - percent);  // percent read as a fraction
+}
+\end{lstlisting}
+
+Listing~\ref{lst:discount} shows a contract for a discount function, with a body that misreads the percentage. A runtime check would catch the call \texttt{applyDiscount(50, 20)} returning $-950$, and report the broken postcondition, the input that broke it and the function responsible. This is exactly the kind of feedback an LLM could act on (Section~\ref{sec:llm}).
+
+Runtime checking has two limits. First, it only sees inputs that actually run. If \texttt{applyDiscount} were only ever called with a percentage of 0, every check would pass despite the bug, the same blind spot as testing (Section~\ref{sec:problem}). Second, it costs time. Overhead grows with how often checks run and what they check \citep{greenman2019evaluate}, and can be extreme when checks are everywhere. With automatically placed contracts throughout its benchmarks, TreatJS measured an overall slowdown factor of approximately 7,136 \citep{keil2015treatjs}. Contracts over whole arrays and copies of old values are especially costly, since a single check can take as long as the function it guards. Where checks cost too much, developers may simply switch them off \citep{klemen2018static}. Removing checks that can never fail, and covering inputs that never run, both require reasoning about the program before it runs.
+
 \section{Checking Contracts Statically}
 \label{sec:static}
 % Q: What can be proven before the code runs, what does each approach
 %    trade away, and which fits an automatic, combined checker?
-%    Criteria first, then intervals vs octagons vs SMT (table).
-% Target: ~650 words.
-% OPEN WITH THE RELATIONAL GAP (moved from Section 2, 2 Dec). The contract
-%   studies in Section 2 do not report how often contracts are relational
-%   (relate two or more variables), yet this decides how much a cheap,
-%   non-relational analysis like intervals can prove. Say "relational", not
-%   "two variables". Ladder is intervals, octagons (Mine), polyhedra
-%   (Cousot and Halbwachs 1978, verify), SMT.
-% HOW IT WORKS (agreed 1 Dec). Explain the mechanisms before comparing them,
-%   about 150 to 200 words. Abstract interpretation (Cousot and Cousot 1977,
-%   via Moller and Schwartzbach) runs the program on ranges instead of values,
-%   joins ranges where branches merge, uses widening so loops terminate, and is
-%   sound, so "proven" can be trusted and imprecision only gives "unknown".
-%   SMT (de Moura and Bjorner 2008) turns the function and the negated
-%   postcondition into a formula, where unsat means proven, sat gives a
-%   counterexample, and timeout means unknown. Loops need invariants. Then the
-%   criteria and the comparison table.
-% RUNNING EXAMPLE, PART 2 (Jim suggested a practical example). Corrected
-%   applyDiscount, price * (1 - percent / 100), annotated with intervals.
-%   result >= 0 is PROVEN (percent/100 in [0,1], so the product is >= 0).
-%   result <= price is UNKNOWN (relational). SMT could prove it, but the
-%   product of two variables makes it non-linear. The example has no loop, so
-%   mention widening in prose only. Check whether listings count towards words.
+% Target: ~650 words (drafted 3 Dec, longer, trim at the end).
+
+Where a runtime check examines one execution at a time, static checking asks whether a contract can fail on any input, before the program runs. A contract proven this way holds even on inputs that no test exercises, and needs no runtime check. No checker can decide this for every program, since every non-trivial property of a program's behaviour is undecidable \citep{rice1953classes}. A sound analysis therefore over-approximates what the program can do \citep{moller2026spa}, and classifies each contract as \emph{proven}, \emph{refuted} (some valid input breaks it) or \emph{unknown}. For this project, an analysis must meet three criteria.
+\begin{itemize}
+\item \textbf{Automatic.} It needs nothing beyond the contracts themselves.
+\item \textbf{Sound.} A proven contract loses its runtime check, so proven must mean proven.
+\item \textbf{Fast and stable.} An LLM sees its results on every attempt, so they must arrive in predictable time and not change without reason.
+\end{itemize}
+
+Interval analysis is the simplest way to meet them \citep{cousot1976static}. Instead of running a function on one input, it runs the function once on all valid inputs together, tracking for each variable the range of values it could hold. Contracts fit this naturally. The preconditions give the starting ranges, and each postcondition asks whether the computed range satisfies it. Listing~\ref{lst:discount-intervals} applies this to the \emph{corrected} discount function of Listing~\ref{lst:discount}.
+
+\begin{lstlisting}[language=Contracts,mathescape=true,caption={The function of Listing~\ref{lst:discount} with its body corrected, annotated with the ranges computed by interval analysis and the verdict for each postcondition.},label={lst:discount-intervals}]
+function applyDiscount(price, percent)
+  requires price >= 0                      // price $\in [0, +\infty)$
+  requires 0 <= percent && percent <= 100  // percent $\in [0, 100]$
+  ensures  0 <= result                     // proven
+  ensures  result <= price                 // unknown
+{
+  return price * (1 - percent / 100);      // result $\in [0, +\infty)$
+}
+\end{lstlisting}
+
+The preconditions place \texttt{price} in $[0, +\infty)$ and \texttt{percent} in $[0, 100]$. The factor \texttt{1 - percent / 100} therefore lies in $[0, 1]$, and the result in $[0, +\infty)$. The first postcondition holds for every value in that range, so it is proven and its runtime check can be removed. The second is unknown, because nothing in the range $[0, +\infty)$ rules out a result larger than \texttt{price}.
+
+Interval analysis is an instance of abstract interpretation, which runs a program on descriptions of values rather than on the values themselves \citep{cousot1977abstract}. Arithmetic is carried out on whole ranges, and where the two branches of an \texttt{if} meet, their ranges are merged into the smallest range covering both.
+
+Loops are the hard case, since a range can keep growing with every iteration. \emph{Widening} forces the analysis to finish by pushing any bound that is still changing to infinity, and \emph{narrowing} then recovers precision \citep{cousot1976static,cousot1977abstract}. In \texttt{let i = 0; while (i < 10) i = i + 1;}, widening gives $i \in [0, +\infty)$, narrowing with the loop condition restores $[0, 10]$, and so $i$ is exactly 10 after the loop, with no annotation needed.
+
+Throughout, every value a variable can actually take lies within its computed range \citep{cousot1977abstract}. A proven contract therefore holds on every run, and imprecision can only turn an answer into unknown, never into a wrong proof.
+
+The second postcondition fails because intervals are non-relational. The range of \texttt{result} does not remember that it was computed from \texttt{price}. Relational analyses keep such links. Octagons track constraints of the form $\pm x \pm y \le c$ at a cubic cost per operation \citep{mine2006octagon}, and polyhedra track any linear relation \citep{cousot1978polyhedra}, at a cost ``unbounded in theory and exponential in practice'' \citep[p.~33]{mine2006octagon}. Figure~\ref{fig:domains} shows how each describes the same values. Neither can express that the result is \texttt{price} multiplied by a factor of at most one, however, since that is a product of two variables. How often real contracts need relations at all is not reported by the studies in Section~\ref{sec:intent}.
+
+\begin{figure}[htb]
+\centering
+\begin{tikzpicture}[x=0.55cm,y=0.55cm]
+\foreach \dx/\name/\shape in {0/Intervals/{(1,1) -- (5,1) -- (5,4) -- (1,4) -- cycle},
+                              7/Octagon/{(1,1) -- (4,1) -- (5,2) -- (5,3) -- (4,4) -- (3,4) -- (1,2) -- cycle},
+                              14/Polyhedron/{(1,1) -- (5,2) -- (4,4) -- (2,3) -- cycle}} {
+  \begin{scope}[xshift=\dx*0.55cm]
+    \draw[->,gray] (0,0) -- (6,0) node[below] {\small $x$};
+    \draw[->,gray] (0,0) -- (0,5) node[left] {\small $y$};
+    \filldraw[fill=gray!20,draw=black,thick] \shape;
+    \foreach \p in {(1,1),(2,3),(4,4),(5,2),(3,1.5)} \fill \p circle (2.5pt);
+    \node at (3,-1) {\small \name};
+  \end{scope}
+}
+\end{tikzpicture}
+\caption{The same five values of $(x, y)$ described by intervals, an octagon and a polyhedron, after \citet[Fig.~1]{mine2006octagon}. Every point inside a shape is a possible value as far as the analysis knows, so a tighter shape proves more.}
+\label{fig:domains}
+\end{figure}
+
+Verification based on satisfiability modulo theories (SMT) can express it. Verifiers such as Dafny turn each function and its contracts into logical formulas, and a solver such as Z3 decides whether they can be satisfied, using built-in theories such as arithmetic \citep{leino2010dafny,demoura2008z3}. If no valid input breaks the postcondition, the contract is proven. Otherwise the solver returns a counterexample, a concrete input that breaks it, or times out and gives unknown. esverify applies this approach to JavaScript \citep{schuster2018esverify}. The cost is that loops need invariants written by hand \citep{leino2010dafny}, and that verdicts can be unstable, with semantically irrelevant changes, such as renaming a variable, changing the verdict on 2.6\% of queries from six verification projects \citep{zhou2023mariposa}.
+
+\begin{table}[htb]
+\centering\small
+\caption{Approaches to static contract checking against this project's criteria.}
+\label{tab:static}
+\begin{tabular}{@{}llll@{}}
+\toprule
+ & Intervals & Octagons & SMT \\
+\midrule
+Relations between variables & None & $\pm x \pm y \le c$ & Linear and some non-linear \\
+Loops & Automatic & Automatic & Need invariants \\
+Cost & Low & Cubic per operation & Unpredictable \\
+Predictable time & Yes & Yes & No, may time out \\
+Stable & Yes & Yes & Not always \\
+Usual result on failure & Unknown & Unknown & Counterexample \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Abstract interpretation and SMT therefore fail in different places (Table~\ref{tab:static}). Intervals and octagons meet all three criteria on any function, loops included, but express few relations or none. SMT expresses relations and explains failures with counterexamples, but is not automatic on loops and not always fast or stable. This project therefore uses intervals as its core and SMT as an extension, for loop-free functions and for loops whose interval bounds supply enough of an invariant, much as Boogie infers invariants by abstract interpretation for its SMT back end \citep{barnett2006boogie}. Because unknown contracts are still checked at runtime, imprecision costs coverage, not correctness.
+
+Octagons would fit the same framework, but they are harder to build and still cannot express the product in \texttt{applyDiscount}. SMT alone, as in esverify, would leave every loop needing hand-written invariants.
 
 \section{Combining Static and Runtime Checking}
 \label{sec:combining}
@@ -155,6 +235,14 @@ For the language itself, the evidence points to a small, function-level contract
 %   assertion writing per condition. Optional no-execution variant (ask Jim).
 
 \subsection{Technology Choices}
+% COMPILER APPEARS HERE, NOT IN SECTIONS 3 TO 5 (agreed 3 Dec). Sections 3
+%   to 5 stay conceptual (entry and exit checks, static proof, combining).
+%   Here, a PIPELINE FIGURE (parse, static analysis, insert runtime checks,
+%   emit JavaScript) with each stage labelled by the section that argued for
+%   its technique. Then argued choices, stated as decisions not "probably".
+%   Inserting checks by wrapping functions (TreatJS proxies) vs rewriting
+%   source (Eiffel compiler, Frama-C E-ACSL). Own parser vs Acorn or Babel.
+%   Transpile vs interpret.
 % Parser (own recursive descent vs generator vs Acorn/Babel),
 % transpile vs interpret, instrumentation (wrappers/proxies vs rewriting).
 % Target: ~250 words.
