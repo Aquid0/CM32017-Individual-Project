@@ -15,6 +15,7 @@
 \usepackage[font=small,labelfont=bf]{caption}
 \usepackage{booktabs}
 \usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
 \lstdefinelanguage{Contracts}{
   morekeywords={function,return,requires,ensures,result,if,else,let,const,while,for},
   sensitive=true,
@@ -180,7 +181,7 @@ The second postcondition fails because intervals are non-relational. The range o
 \label{fig:domains}
 \end{figure}
 
-Verification based on satisfiability modulo theories (SMT) can express it. Verifiers such as Dafny turn each function and its contracts into logical formulas, and a solver such as Z3 decides whether they can be satisfied, using built-in theories such as arithmetic \citep{leino2010dafny,demoura2008z3}. If no valid input breaks the postcondition, the contract is proven. Otherwise the solver returns a counterexample, a concrete input that breaks it, or times out and gives unknown. esverify applies this approach to JavaScript \citep{schuster2018esverify}. The cost is that loops need invariants written by hand \citep{leino2010dafny}, and that verdicts can be unstable, with semantically irrelevant changes, such as renaming a variable, changing the verdict on 2.6\% of queries from six verification projects \citep{zhou2023mariposa}.
+Verification based on satisfiability modulo theories (SMT) can express it. Verifiers such as Dafny turn each function and its contracts into logical formulas, and a solver such as Z3 decides whether they can be satisfied, using built-in theories such as arithmetic \citep{leino2010dafny,demoura2008z3}. If no valid input breaks the postcondition, the contract is proven. Otherwise the solver returns a counterexample, a concrete input that breaks it, or times out and gives unknown. esverify applies this approach to JavaScript \citep{schuster2018thesis}. The cost is that loops need invariants written by hand \citep{leino2010dafny}, and that verdicts can be unstable, with semantically irrelevant changes, such as renaming a variable, changing the verdict on 2.6\% of queries from six verification projects \citep{zhou2023mariposa}.
 
 \begin{table}[htb]
 \centering\small
@@ -208,53 +209,104 @@ Octagons would fit the same framework, but they are harder to build and still ca
 \label{sec:combining}
 % Q: How have static and runtime checks been combined before?
 %    Novelty must hold up against these systems.
-% Target: ~350 words.
-% RUNNING EXAMPLE, PART 3. The payoff. result >= 0 is removed at compile time,
-%   result <= price stays a runtime check, and the program is still correct.
-%   The whole design in one function.
+% Target: ~350 words (drafted 3 Dec).
 
-\section{LLMs and Verifier Feedback}
+Neither kind of checking is enough alone. Static analysis covers every input but cannot decide every contract, while a runtime check decides its contract but only on inputs that actually run. \citet{flanagan2006hybrid} combined the two in \emph{hybrid type checking}, which enforces specifications ``via static analysis where possible, but also via dynamic checks where necessary''. A property the checker can prove is accepted, one it can refute is rejected, and an undecided one becomes a check at run time. Applied to contracts, each verdict of Section~\ref{sec:static} leads to one action (Figure~\ref{fig:verdicts}). In Listing~\ref{lst:discount-intervals}, the first postcondition is removed at compile time and only the second is checked at runtime, so \texttt{applyDiscount} is still checked on every call, with one runtime check instead of two.
+
+\begin{figure}[htb]
+\centering
+\begin{tikzpicture}[node distance=5mm and 12mm, >=Stealth,
+  box/.style={draw, rounded corners, align=center, font=\small, minimum height=9mm, inner sep=4pt},
+  outcome/.style={box, text width=4.2cm}]
+\node[box] (c) {Contract};
+\node[box, right=of c] (s) {Static\\analysis};
+\node[outcome, right=of s] (u) {\textbf{Unknown}\\runtime check kept};
+\node[outcome, above=of u] (p) {\textbf{Proven}\\runtime check removed};
+\node[outcome, below=of u] (r) {\textbf{Refuted}\\reported before the program runs};
+\draw[->] (c) -- (s);
+\draw[->] (s.east) -- (p.west);
+\draw[->] (s.east) -- (u.west);
+\draw[->] (s.east) -- (r.west);
+\end{tikzpicture}
+\caption{What happens to a contract after static analysis. Only contracts whose verdict is unknown are checked at runtime.}
+\label{fig:verdicts}
+\end{figure}
+
+This combination is established. Gradual verification extends it to partial specifications, written with an unknown formula that acts as a wildcard during static verification \citep{bader2018gradual}. Closest to this project, the Ciao system uses abstract interpretation to simplify assertions statically to true or false, and checks only the remaining parts at runtime \citep{stulova2016reducing}. Corpse Reviver applies static contract verification to the checks that gradually typed Racket inserts between typed and untyped code, reducing a worst-case overhead of 80.6$\times$ to 1.5$\times$ \citep{moy2021corpse}. esverify, the closest system for JavaScript, is static only. Its runtime checks serve only to replay counterexamples, although its author notes that they could be adapted to run partially verified programs soundly \citep{schuster2018thesis}.
+
+The mechanism this project uses is therefore not new. Its interval analysis with a runtime fallback follows the same design as Ciao, applied to a JavaScript subset. Ciao, gradual verification and Corpse Reviver are evaluated by their soundness and their runtime cost, and none of these systems was evaluated with LLM-generated code. Whether the verdicts of such a checker help an LLM write correct code is the subject of the next section.
+
+\section{LLMs and Feedback from Checkers}
 \label{sec:llm}
 % Q: Do LLMs produce better code when a checker gives feedback?
-% Target: ~450 words.
-% TO CHECK. Evidence on LLM-written tests (e.g. CodeT, Chen et al. ICLR 2023,
-%   unverified). Self-written tests encode the model's own reading of the task,
-%   so they share its misinterpretations (Tambon). Link to Huang et al. on
-%   needing external feedback.
+% Target: ~450 words (drafted 4 Dec).
+
+A contract violation is only useful to an LLM if the model can act on it. There is good evidence that models can use feedback about their code. Self-Debugging prompts a model to examine the results of executing its code, and improves accuracy by up to 12\% on benchmarks with unit tests \citep{chen2024selfdebug}.
+
+That feedback, however, works best when it comes from outside the model. \citet{olausson2024selfrepair} found the gains from self-repair often modest and sometimes absent, and traced this to the model's limited ability to give feedback on its own code. When a stronger model supplied the feedback, the gains were substantially larger. What matters, then, is where the feedback comes from and how good it is.
+
+Tests are the usual source, but they need a known correct answer, which new code lacks (Section~\ref{sec:problem}). CodeT avoids this by having the model write its own tests and selecting the code that agrees with them, raising pass@1 on HumanEval (the share of problems for which the first solution passes every test) to 65.8\% \citep{chen2023codet}. Such tests, however, share the model's reading of the task. A model that misreads the requirements, a recurring cause of bugs in LLM-generated code \citep{tambon2024bugs}, writes code and tests that agree with each other and are both wrong.
+
+An external checker avoids this, because what it checks was not written by the model. In a recent preprint, findings from a rule checker, reported with their location and a repair goal, raised the share of runs in which coding agents repaired planted defects from 39\% to 84\% \citep{wynter2026fixed}. The same study shows the risk. Agents sometimes cleared a defect by deleting the code that contained it, and the largest model did so in 44 of 125 runs without the checker. Feedback can be satisfied in ways that defeat its purpose, which is why this project keeps contracts read-only and judges correctness by separate tests (Section~\ref{sec:evaluation}).
+
+For contracts specifically, the evidence covers only the information they carry. CG\textsuperscript{2} improves pass@1 by 1.49 to 3.27 percentage points by giving a code model behavioural contracts written by a fine-tuned model, although only on algorithmic tasks from a single benchmark \citep{team2026cg2}. Those contracts were machine-readable, yet they were given only as guidance and never executed. Enforcement has so far only been proposed. VibeContract argues for runtime checkers that monitor contracts and report violations to developers and LLMs, but leaves building them to future work \citep{wang2026vibecontract}. Whether a model writes better code when its contracts are enforced than when it only reads them is therefore untested.
 
 \section{Evaluation, Technology and Data}
 \label{sec:evaluation}
 % Q: How do you measure whether the language helps? Benchmarks,
 %    hidden tests, contamination, ceiling effects, controlled design.
-% Target: ~300 words.
-% CONFOUND (agreed 1 Dec). Agents can run code in all conditions, so they may
-%   write their own tests. This lifts all conditions and shrinks differences,
-%   so results are conservative, not inflated. In condition C an agent may turn
-%   comment contracts into its own assertions, so B vs C measures the language
-%   enforcing contracts over the agent possibly doing so itself. Log test and
-%   assertion writing per condition. Optional no-execution variant (ask Jim).
+% Drafted 4 Dec. Pilot range (40-80%) and contract process agreed 4 Dec.
+
+The experiment gives the same model the same tasks under the three conditions of Table~\ref{tab:conditions}, which differ only in the contracts. In condition B the contracts are \emph{enforced}, meaning they are checked and any violation is reported back to the model. The measure is pass@1 on hidden tests that the model never sees, so that, as Section~\ref{sec:llm} argued, it cannot satisfy the checker without solving the task. The contracts are read-only in every condition.
+
+\begin{table}[htb]
+\centering\small
+\caption{The three experimental conditions.}
+\label{tab:conditions}
+\begin{tabular}{@{}p{1.6cm}p{4.2cm}p{3.6cm}p{4.2cm}@{}}
+\toprule
+Condition & The model receives & Contracts checked & Comparison \\
+\midrule
+A & The task only & -- & Baseline \\
+C & The task, with the contracts as comments & No & A against C, the information effect \\
+B & The task, with the contracts & Yes, with violations reported to the model & C against B, the enforcement effect \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Every condition gets the same number of attempts, because more attempts alone raise the pass rate. Otherwise condition B could win simply by trying more often, and repair has been found to gain little over the same model trying again from scratch \citep{olausson2024selfrepair}.
+
+In every condition the model can also run its code, so it may test its own work or, in condition C, turn the contracts into checks of its own. This makes the conditions more alike, so it could hide an effect but not invent one, and it is recorded for each condition.
+
+Finally, the same request can produce different code each time. On HumanEval, no two repeated requests gave the same test results for 47.56\% of tasks, and even the setting meant to remove this randomness did not remove it \citep{ouyang2025nondeterminism}. Each task is therefore run several times in each condition.
+
+The tasks come from HumanEval \citep{chen2021codex} and MBPP, the Mostly Basic Python Problems \citep{austin2021mbpp}, two widely used sets of short programming problems, which MultiPL-E translates into JavaScript among 18 additional languages \citep{cassano2023multipl}. Their original tests are weak (Section~\ref{sec:problem}), so the hidden tests are the extended tests of EvalPlus \citep{liu2023evalplus}, translated into JavaScript. A translated test suite is accepted only if a JavaScript version of the task's reference solution passes every test. Contracts are written for a fixed random sample of about 100 tasks. Every contract must hold for the reference solution on every hidden-test input, which catches contracts that misread the task. Contracts are kept to the simple pre- and postconditions that Section~\ref{sec:intent} found typical, since contracts that specified everything would hand condition B an oracle.
+
+These benchmarks are old and heavily used. LiveCodeBench reports that HumanEval and MBPP suffer from data contamination, overfitting and saturation \citep{jain2025livecodebench}. A saturated benchmark leaves a strong model little to improve, and a model that has memorised a task has no need of its contracts, so both push the experiment towards finding no effect. A pilot of condition A therefore comes first. The model is chosen so that its baseline pass@1 falls between 40\% and 80\%, and if it scores clearly higher on the old tasks than on newer LiveCodeBench problems of similar difficulty, those problems are added. Finally, the tasks are single functions, while some evidence in Section~\ref{sec:problem} comes from whole repositories. This is a deliberate trade. Contracts are mostly written on individual functions (Section~\ref{sec:intent}), and function-level tasks come with reliable tests and are cheap enough to run many times in each condition. Repository tasks offer neither, since \citet{wang2026solvedissues} could not judge two thirds of the suspicious patches they inspected. The cost is that the results may not transfer to repository-scale work.
 
 \subsection{Technology Choices}
-% COMPILER APPEARS HERE, NOT IN SECTIONS 3 TO 5 (agreed 3 Dec). Sections 3
-%   to 5 stay conceptual (entry and exit checks, static proof, combining).
-%   Here, a PIPELINE FIGURE (parse, static analysis, insert runtime checks,
-%   emit JavaScript) with each stage labelled by the section that argued for
-%   its technique. Then argued choices, stated as decisions not "probably".
-%   Inserting checks by wrapping functions (TreatJS proxies) vs rewriting
-%   source (Eiffel compiler, Frama-C E-ACSL). Own parser vs Acorn or Babel.
-%   Transpile vs interpret.
-% Parser (own recursive descent vs generator vs Acorn/Babel),
-% transpile vs interpret, instrumentation (wrappers/proxies vs rewriting).
-% Target: ~250 words.
-% TYPES (agreed 1 Dec). Why the language has no separate type system.
-%   Contracts subsume basic types, since hybrid type checking treats types as
-%   predicates checked statically where possible and at runtime otherwise
-%   (Flanagan 2006, see Section 5, verify when carding). Static types catch
-%   about 15% of public JavaScript bugs (Gao, Bird and Barr, ICSE 2017) but
-%   cannot express specification errors ("SpecError"). Types are a separate,
-%   well-studied axis, and adding them would be a second variable in the
-%   experiment. Do NOT argue from the benchmark (small functions), which
-%   would be retrofitting. Typed baseline is a question for Jim.
+
+Figure~\ref{fig:pipeline} shows the compiler, which is written in TypeScript. The language is transpiled to JavaScript rather than interpreted, so the output runs on Node.js, the model can run it with ordinary tools, and the overhead this project measures is that of the checks rather than of an interpreter. The parser is a hand-written recursive-descent parser, which accepts only the subset and handles contract clauses directly, whereas a full JavaScript parser such as Acorn would have to be both extended and restricted. Checks are inserted by rewriting each function at compile time, rather than by wrapping functions in proxies as TreatJS does \citep{keil2015treatjs}. The compiler already sees every function, a check removed by static analysis then costs nothing, and the output remains plain JavaScript.
+
+\begin{figure}[htb]
+\centering
+\begin{tikzpicture}[node distance=5mm, >=Stealth,
+  stage/.style={draw, rounded corners, align=center, font=\small, text width=2.3cm, minimum height=12mm}]
+\node[stage] (src) {Source with contracts};
+\node[stage, right=of src] (parse) {Parser};
+\node[stage, right=of parse] (static) {Interval analysis\\(\ref{sec:static})};
+\node[stage, right=of static] (insert) {Check insertion\\(\ref{sec:runtime}, \ref{sec:combining})};
+\node[stage, right=of insert] (js) {JavaScript};
+\draw[->] (src) -- (parse);
+\draw[->] (parse) -- (static);
+\draw[->] (static) -- (insert);
+\draw[->] (insert) -- (js);
+\end{tikzpicture}
+\caption{The compiler pipeline. Each stage is labelled with the section that argued for its technique.}
+\label{fig:pipeline}
+\end{figure}
+
+The language has no separate type system. Contracts already express type conditions. Hybrid type checking treats types as predicates, so a type such as $\{x : \mathit{Int} \mid x \ge 0\}$, the non-negative integers, is checked just like the precondition \texttt{price >= 0} of Listing~\ref{lst:discount}, statically where possible and at runtime otherwise \citep{flanagan2006hybrid}. Types also target a different kind of error. Flow and TypeScript each detected 15\% of a sample of public JavaScript bugs, whereas specification errors, which type systems cannot detect, accounted for 55\% \citep{gao2017type}. Adding types would also bring a second variable into the experiment.
 
 \section{Research Gap, Questions and Contributions}
 \label{sec:gap}
@@ -291,6 +343,14 @@ Octagons would fit the same framework, but they are harder to build and still ca
 %   contracts not intent contracts, Racket, no LLM.
 % - ClarifyGPT (FSE 2024). Clarified intent improves LLM code. Information
 %   only, never enforced or checked.
+% - CG2 (arXiv 2610.25616, Oct 2026, preprint). Model-generated JSON contracts
+%   given to an unchanged code model as guidance, +1.49 to 3.27 pass@1 on TACO.
+%   Machine-readable but never executed. Indirect support for H1 (contracts
+%   are model-written, not given). No enforcement condition.
+% - VibeContract (arXiv 2603.15691, 2026, vision paper). Proposes runtime
+%   contract checkers giving feedback to LLMs as future work. No experiment.
+% - esverify (Schuster thesis 2018). Static only; runtime fallback named as a
+%   possible extension (Sec. 5.3).
 % - Section 2 studies. All measure CHECKED contracts. None compares a contract
 %   given as a comment with the same contract enforced.
 % PROVISIONAL CONTRIBUTION ORDER. (1) Controlled experiment separating
@@ -300,8 +360,28 @@ Octagons would fit the same framework, but they are harder to build and still ca
 %   a means not the contribution. Do NOT claim static removal of runtime
 %   checks as new.
 
+This survey has traced a chain of evidence. LLM-generated code is often wrong in ways that tests miss, frequently because the intended behaviour was never pinned down (Section~\ref{sec:problem}). Contracts state that intent in a form a machine can check (Section~\ref{sec:intent}), and combining static and runtime checking, as Ciao does, keeps the cost of checking low (Sections~\ref{sec:runtime} to~\ref{sec:combining}). Models improve when a checker outside them reports their mistakes (Section~\ref{sec:llm}). For contracts, however, only half of this has been tested. Contracts given as text help a model write correct code, at least indirectly \citep{team2026cg2}, while enforcing them has only been proposed \citep{wang2026vibecontract}. No study separates the effect of enforcing a contract from the effect of stating it.
+
+This project therefore asks to what extent stating intent as contracts improves the correctness of LLM-generated code, and how much of any improvement comes from enforcing the contracts rather than from the information they carry. Table~\ref{tab:rqs} divides this into three questions, using the conditions of Table~\ref{tab:conditions}. For RQ1, the hypotheses are that condition C outperforms A, since contracts as text have helped before, and that B differs from C, in a direction the literature does not settle.
+
+\begin{table}[htb]
+\centering\small
+\caption{Research questions, what each measures, and the sections that motivate it.}
+\label{tab:rqs}
+\begin{tabular}{@{}p{1.1cm}p{6.2cm}p{4.6cm}p{1.6cm}@{}}
+\toprule
+ & Question & Measure & Sections \\
+\midrule
+RQ1 & Does stating contracts help an LLM write correct code, and does enforcing them help further? & pass@1 on hidden tests in conditions A, C and B & \ref{sec:problem}, \ref{sec:llm} \\
+RQ2 & How many contracts can interval analysis decide before the program runs, and which kinds stay undecided? & Share of contracts proven or refuted at compile time & \ref{sec:intent}, \ref{sec:static} \\
+RQ3 & What does enforcing the undecided contracts cost at runtime, and how much does static checking save? & Runtime overhead with and without static checking & \ref{sec:runtime}, \ref{sec:combining} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The contributions follow the same order of importance. The main contribution is the controlled experiment of RQ1, which, as far as this survey has found, is the first to separate information from enforcement for LLM-generated code. The second is the measurement of RQ2, which shows how much a simple analysis decides on realistic contracts, a question the contract studies of Section~\ref{sec:intent} leave open. The third is the language and its compiler. They apply established techniques, interval analysis with a runtime fallback as in Ciao, to a JavaScript subset, and are not claimed as new.
+
 \vfill
-Number of words in this chapter: XXX.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \bibliography{references}
