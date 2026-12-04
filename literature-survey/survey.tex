@@ -276,7 +276,7 @@ C & The task, with the contracts & Yes, including on generated inputs, with viol
 \end{tabular}
 \end{table}
 
-Every condition gets the same number of attempts, because more attempts alone raise the pass rate. Otherwise condition C could win simply by trying more often, and repair has been found to gain little over the same model trying again from scratch \citep{olausson2024selfrepair}.
+Every condition gets the same number of attempts, because more attempts alone raise the pass rate. Otherwise condition C could win simply by trying more often, and repair has been found to gain little over the same model trying again from scratch \citep{olausson2024selfrepair}. Equal attempts are not equal cost, however, since C's violation reports lengthen every exchange, so the tokens and time each task uses are also recorded, and results are reported against cost as well as accuracy.
 
 In every condition the model can also run its code. A runtime check, however, fires only on inputs that run, and a model left to choose its own may never try one that breaks a contract. Condition C therefore also runs each attempt on inputs generated from the preconditions and reports the first violation, with the input and the clause broken. A model in condition B could build the same harness from the contracts itself, so the comparison asks whether models check their code against a specification they have been given, or need a checker to do so. To make any result interpretable, the experiment records how often C's checks fire, how much the model in B tests its own code, and whether fixes made after a violation change the hidden-test result.
 
